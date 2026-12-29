@@ -23,12 +23,6 @@ pub struct BlockingPause {
     pub remaining_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Device {
-    pub client: IpAddr,
-    pub name: Option<String>,
-}
-
 /// Aggregated statistics over the most recent time window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Stats {

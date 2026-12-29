@@ -71,10 +71,6 @@ pub async fn logout() -> Result<(), FetchError> {
     Ok(())
 }
 
-pub async fn fetch_devices() -> Result<Vec<api::Device>, FetchError> {
-    get_json("/api/devices").await
-}
-
 pub async fn fetch_blocking_pause() -> Result<Option<api::BlockingPause>, FetchError> {
     get_json("/api/blocking/pause").await
 }
@@ -132,15 +128,16 @@ pub async fn refresh_blocklists() -> Result<Vec<BlocklistStatus>, FetchError> {
         .map_err(|error| FetchError::Failed(format!("Unexpected list refresh response: {error}")))
 }
 
+/// Without `until_ms` the window ends now, by the server's clock.
 pub async fn fetch_clients(
     window: StatsWindow,
-    until_ms: u64,
+    until_ms: Option<u64>,
 ) -> Result<Vec<ObservedClient>, FetchError> {
-    get_json(&format!(
-        "/api/clients?window={}&until_ms={until_ms}",
-        window.as_str()
-    ))
-    .await
+    let mut url = format!("/api/clients?window={}", window.as_str());
+    if let Some(until_ms) = until_ms {
+        url.push_str(&format!("&until_ms={until_ms}"));
+    }
+    get_json(&url).await
 }
 
 pub async fn fetch_queries(

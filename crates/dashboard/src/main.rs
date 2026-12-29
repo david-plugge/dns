@@ -223,7 +223,7 @@ fn DashboardPage(page_visible: ReadSignal<bool>, on_logged_out: EventHandler<()>
                 if client_poll == 0
                     && let Some(until) = until_ms
                 {
-                    match api_client::fetch_clients(selected.window, until).await {
+                    match api_client::fetch_clients(selected.window, Some(until)).await {
                         Ok(clients) => {
                             observed_clients.set(Some((until, clients)));
                             clients_error.set(None);

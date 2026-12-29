@@ -65,7 +65,6 @@ pub fn router(state: AppState, dashboard_dir: &Path) -> Router {
         .route("/api/blocklists", get(blocklist_status))
         .route("/api/blocklists/refresh", post(refresh_blocklists))
         .route("/api/system", get(system_status))
-        .route("/api/devices", get(devices))
         .route(
             "/api/blocking/pause",
             get(blocking_pause)
@@ -255,19 +254,6 @@ async fn upstream_status(State(state): State<AppState>) -> Json<Vec<UpstreamStat
 
 async fn blocklist_status(State(state): State<AppState>) -> Json<Vec<BlocklistStatus>> {
     Json(state.blocker.status())
-}
-
-async fn devices(State(state): State<AppState>) -> Result<Json<Vec<api::Device>>, ApiError> {
-    let reader = state.query_reader.clone();
-    let Json(mut devices) = read(move || reader.devices()).await?;
-    let names = state
-        .client_names
-        .names_of(devices.iter().map(|device| device.client))
-        .await;
-    for (device, name) in devices.iter_mut().zip(names) {
-        device.name = name;
-    }
-    Ok(Json(devices))
 }
 
 async fn blocking_pause(State(state): State<AppState>) -> Json<Option<api::BlockingPause>> {

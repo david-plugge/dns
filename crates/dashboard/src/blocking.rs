@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use api::{BlockingPause, BlockingScope, Device, PauseBlockingRequest};
+use api::{BlockingPause, BlockingScope, ObservedClient, PauseBlockingRequest, StatsWindow};
 use dioxus::prelude::*;
 use gloo_timers::future::TimeoutFuture;
 
@@ -37,7 +37,7 @@ fn monotonic_ms() -> f64 {
 
 #[component]
 pub fn BlockingPanel(page_visible: ReadSignal<bool>, on_logged_out: EventHandler<()>) -> Element {
-    let mut devices = use_signal(Vec::<Device>::new);
+    let mut devices = use_signal(Vec::<ObservedClient>::new);
     let mut pause = use_signal(|| None::<ObservedPause>);
     let mut loaded = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
@@ -80,8 +80,12 @@ pub fn BlockingPanel(page_visible: ReadSignal<bool>, on_logged_out: EventHandler
                 return;
             }
             loop {
-                match api_client::fetch_devices().await {
-                    Ok(latest) => devices.set(latest),
+                match api_client::fetch_clients(StatsWindow::LastWeek, None).await {
+                    Ok(mut latest) => {
+                        // The server sorts by activity, which would move rows while selecting.
+                        latest.sort_unstable_by_key(|device| device.client);
+                        devices.set(latest);
+                    }
                     Err(failure) => report(failure),
                 }
                 TimeoutFuture::new(10_000).await;
@@ -206,7 +210,7 @@ pub fn BlockingPanel(page_visible: ReadSignal<bool>, on_logged_out: EventHandler
                 }
                 if !all() {
                     fieldset { class: "device-picker", disabled: busy(),
-                        legend { "Devices seen in the retained query log" }
+                        legend { "Devices seen in the last 7 days" }
                         if devices().is_empty() {
                             p { class: "empty", "No devices seen yet." }
                         }
