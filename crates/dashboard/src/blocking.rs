@@ -6,6 +6,11 @@ use gloo_timers::future::TimeoutFuture;
 
 use crate::{
     api_client::{self, FetchError},
+    components::{
+        button::{Button, ButtonVariant},
+        card::{Card, CardContent, CardDescription, CardHeader, CardTitle},
+        input::Input,
+    },
     format::client_name,
 };
 
@@ -128,73 +133,107 @@ pub fn BlockingPanel(page_visible: ReadSignal<bool>, on_logged_out: EventHandler
     };
 
     rsx! {
-        section { class: "panel blocking-panel",
-            h2 { "Blocking" }
-            if let Some(message) = error() {
-                div { class: "error-banner", role: "alert", "{message}" }
-            }
-            if let Some(active) = active {
-                {
-                    let seconds = active.remaining_seconds(now());
-                    let target = match active.status.target {
-                        BlockingScope::All => "all devices".to_owned(),
-                        BlockingScope::Clients(clients) => clients.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "),
-                    };
-                    rsx! {
-                        p { class: "pause-status", role: "status", "Blocking paused for {target} · {seconds / 60}m {seconds % 60}s remaining" }
-                        button { disabled: busy(), onclick: resume, "Resume blocking now" }
-                    }
+        Card { class: "blocking-panel",
+            CardHeader {
+                CardTitle {
+                    h2 { "Blocking" }
                 }
-            } else if loaded() {
-                p { role: "status", "Blocking is active for all devices." }
-            } else {
-                p { "Loading blocking status…" }
-            }
-            div { class: "blocking-controls",
-                label {
-                    "Pause for "
-                    select {
-                        value: if all() { "all" } else { "selected" },
-                        disabled: busy(),
-                        onchange: move |event| all.set(event.value() == "all"),
-                        option { value: "all", "All devices" }
-                        option { value: "selected", "Selected devices" }
-                    }
-                }
-                label {
-                    "Duration (minutes) "
-                    input {
-                        r#type: "number", min: "1", max: "1440", step: "1",
-                        value: minutes(), disabled: busy(),
-                        oninput: move |event| minutes.set(event.value()),
-                    }
-                }
-                button {
-                    disabled: busy() || !loaded() || duration.is_none() || (!all() && selected().is_empty()),
-                    onclick: submit,
-                    if pause().is_some() { "Replace pause" } else { "Pause blocking" }
-                }
-            }
-            if !all() {
-                fieldset { class: "device-picker", disabled: busy(),
-                    legend { "Devices seen in the retained query log" }
-                    if devices().is_empty() { p { class: "empty", "No devices seen yet." } }
-                    for device in devices() {
-                        label { key: "{device.client}",
-                            input {
-                                r#type: "checkbox",
-                                checked: selected().contains(&device.client),
-                                onchange: move |event| selected.with_mut(|clients| {
-                                    clients.retain(|client| *client != device.client);
-                                    if event.checked() { clients.push(device.client); }
-                                }),
+                CardDescription {
+                    if let Some(active) = &active {
+                        {
+                            let seconds = active.remaining_seconds(now());
+                            let target = match &active.status.target {
+                                BlockingScope::All => "all devices".to_owned(),
+                                BlockingScope::Clients(clients) => clients
+                                    .iter()
+                                    .map(ToString::to_string)
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                            };
+                            rsx! {
+                                p { class: "pause-status", role: "status",
+                                    "Blocking paused for {target} · {seconds / 60}m {seconds % 60}s remaining"
+                                }
                             }
-                            "{client_name(device.client, device.name.as_deref())}"
+                        }
+                    } else if loaded() {
+                        p { role: "status", "Blocking is active for all devices." }
+                    } else {
+                        p { "Loading blocking status…" }
+                    }
+                }
+            }
+            CardContent {
+                if let Some(message) = error() {
+                    div { class: "error-banner", role: "alert", "{message}" }
+                }
+                div { class: "blocking-controls",
+                    label {
+                        "Pause for"
+                        select {
+                            value: if all() { "all" } else { "selected" },
+                            disabled: busy(),
+                            onchange: move |event| all.set(event.value() == "all"),
+                            option { value: "all", "All devices" }
+                            option { value: "selected", "Selected devices" }
+                        }
+                    }
+                    label {
+                        "Duration (minutes)"
+                        Input {
+                            r#type: "number",
+                            min: "1",
+                            max: "1440",
+                            step: "1",
+                            value: minutes(),
+                            disabled: busy(),
+                            oninput: move |event: FormEvent| minutes.set(event.value()),
+                        }
+                    }
+                    Button {
+                        variant: ButtonVariant::Outline,
+                        disabled: busy() || !loaded() || duration.is_none() || (!all() && selected().is_empty()),
+                        onclick: submit,
+                        if active.is_some() {
+                            "Replace pause"
+                        } else {
+                            "Pause blocking"
+                        }
+                    }
+                    if active.is_some() {
+                        Button { disabled: busy(), onclick: resume, "Resume blocking now" }
+                    }
+                }
+                if !all() {
+                    fieldset { class: "device-picker", disabled: busy(),
+                        legend { "Devices seen in the retained query log" }
+                        if devices().is_empty() {
+                            p { class: "empty", "No devices seen yet." }
+                        }
+                        for device in devices() {
+                            label { key: "{device.client}",
+                                input {
+                                    r#type: "checkbox",
+                                    checked: selected().contains(&device.client),
+                                    onchange: move |event| {
+                                        selected
+                                            .with_mut(|clients| {
+                                                clients.retain(|client| *client != device.client);
+                                                if event.checked() {
+                                                    clients.push(device.client);
+                                                }
+                                            })
+                                    },
+                                }
+                                "{client_name(device.client, device.name.as_deref())}"
+                            }
                         }
                     }
                 }
+                p { class: "muted blocking-hint",
+                    "A new pause replaces the current pause. Devices are identified by IP; select each address a device uses. Restarting the server ends the pause. Cached DNS answers on devices may take time to expire."
+                }
             }
-            p { class: "muted", "A new pause replaces the current pause. Devices are identified by IP; select each address a device uses. Restarting the server ends the pause. Cached DNS answers on devices may take time to expire." }
         }
     }
 }
