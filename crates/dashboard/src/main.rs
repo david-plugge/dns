@@ -1,4 +1,5 @@
 mod api_client;
+mod blocking;
 mod blocklists;
 mod charts;
 mod client_filter;
@@ -222,7 +223,7 @@ fn DashboardPage(page_visible: ReadSignal<bool>, on_logged_out: EventHandler<()>
                 if client_poll == 0
                     && let Some(until) = until_ms
                 {
-                    match api_client::fetch_clients(selected.window, until).await {
+                    match api_client::fetch_clients(selected.window, Some(until)).await {
                         Ok(clients) => {
                             observed_clients.set(Some((until, clients)));
                             clients_error.set(None);
@@ -335,6 +336,7 @@ fn DashboardPage(page_visible: ReadSignal<bool>, on_logged_out: EventHandler<()>
             {
                 div { class: "error-banner", role: "alert", "{message}" }
             }
+            blocking::BlockingPanel { page_visible, on_logged_out }
             if let Some(status) = server_status() {
                 StatusPanel {
                     upstreams: status.upstreams,

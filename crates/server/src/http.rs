@@ -65,6 +65,12 @@ pub fn router(state: AppState, dashboard_dir: &Path) -> Router {
         .route("/api/blocklists", get(blocklist_status))
         .route("/api/blocklists/refresh", post(refresh_blocklists))
         .route("/api/system", get(system_status))
+        .route(
+            "/api/blocking/pause",
+            get(blocking_pause)
+                .post(pause_blocking)
+                .delete(resume_blocking),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,
@@ -248,6 +254,31 @@ async fn upstream_status(State(state): State<AppState>) -> Json<Vec<UpstreamStat
 
 async fn blocklist_status(State(state): State<AppState>) -> Json<Vec<BlocklistStatus>> {
     Json(state.blocker.status())
+}
+
+async fn blocking_pause(State(state): State<AppState>) -> Json<Option<api::BlockingPause>> {
+    Json(state.blocker.pauses.status())
+}
+
+async fn pause_blocking(
+    State(state): State<AppState>,
+    Json(request): Json<api::PauseBlockingRequest>,
+) -> Result<Json<api::BlockingPause>, ApiError> {
+    state
+        .blocker
+        .pauses
+        .set(request)
+        .map(Json)
+        .map_err(|message| ApiError {
+            status: StatusCode::BAD_REQUEST,
+            code: "invalid_blocking_pause",
+            message,
+        })
+}
+
+async fn resume_blocking(State(state): State<AppState>) -> StatusCode {
+    state.blocker.pauses.clear();
+    StatusCode::NO_CONTENT
 }
 
 async fn refresh_blocklists(
