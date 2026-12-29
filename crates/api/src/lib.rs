@@ -20,7 +20,7 @@ pub struct PauseBlockingRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BlockingPause {
     pub target: BlockingScope,
-    pub until_ms: u64,
+    pub remaining_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

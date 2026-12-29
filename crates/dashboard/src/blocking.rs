@@ -9,17 +9,38 @@ use crate::{
     format::client_name,
 };
 
+#[derive(Clone)]
+struct ObservedPause {
+    status: BlockingPause,
+    received_at_ms: f64,
+}
+
+impl ObservedPause {
+    fn remaining_seconds(&self, now_ms: f64) -> u64 {
+        let elapsed_ms = (now_ms - self.received_at_ms).max(0.0);
+        ((self.status.remaining_ms as f64 - elapsed_ms).max(0.0) / 1000.0).ceil() as u64
+    }
+}
+
+fn monotonic_ms() -> f64 {
+    web_sys::window()
+        .expect("dashboard requires a browser window")
+        .performance()
+        .expect("dashboard requires a performance clock")
+        .now()
+}
+
 #[component]
 pub fn BlockingPanel(page_visible: ReadSignal<bool>, on_logged_out: EventHandler<()>) -> Element {
     let mut devices = use_signal(Vec::<Device>::new);
-    let mut pause = use_signal(|| None::<BlockingPause>);
+    let mut pause = use_signal(|| None::<ObservedPause>);
     let mut loaded = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
     let mut all = use_signal(|| true);
     let mut selected = use_signal(Vec::<IpAddr>::new);
     let mut minutes = use_signal(|| "5".to_owned());
     let mut busy = use_signal(|| false);
-    let mut now = use_signal(js_sys::Date::now);
+    let mut now = use_signal(monotonic_ms);
     let mut report = move |failure| match failure {
         FetchError::SessionRequired => on_logged_out.call(()),
         FetchError::Failed(message) => error.set(Some(message)),
@@ -35,7 +56,10 @@ pub fn BlockingPanel(page_visible: ReadSignal<bool>, on_logged_out: EventHandler
             loop {
                 match api_client::fetch_blocking_pause().await {
                     Ok(latest) => {
-                        pause.set(latest);
+                        pause.set(latest.map(|status| ObservedPause {
+                            status,
+                            received_at_ms: monotonic_ms(),
+                        }));
                         loaded.set(true);
                     }
                     Err(failure) => report(failure),
@@ -61,7 +85,7 @@ pub fn BlockingPanel(page_visible: ReadSignal<bool>, on_logged_out: EventHandler
     });
     use_future(move || async move {
         loop {
-            now.set(js_sys::Date::now());
+            now.set(monotonic_ms());
             TimeoutFuture::new(1_000).await;
         }
     });
@@ -70,7 +94,7 @@ pub fn BlockingPanel(page_visible: ReadSignal<bool>, on_logged_out: EventHandler
         .parse::<u64>()
         .ok()
         .filter(|value| (1..=1440).contains(value));
-    let active = pause().filter(|pause| pause.until_ms as f64 > now());
+    let active = pause();
     let submit = move |_| async move {
         let Some(minutes) = duration else {
             return;
@@ -111,8 +135,8 @@ pub fn BlockingPanel(page_visible: ReadSignal<bool>, on_logged_out: EventHandler
             }
             if let Some(active) = active {
                 {
-                    let seconds = ((active.until_ms as f64 - now()) / 1000.0).ceil() as u64;
-                    let target = match active.target {
+                    let seconds = active.remaining_seconds(now());
+                    let target = match active.status.target {
                         BlockingScope::All => "all devices".to_owned(),
                         BlockingScope::Clients(clients) => clients.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "),
                     };
@@ -172,5 +196,40 @@ pub fn BlockingPanel(page_visible: ReadSignal<bool>, on_logged_out: EventHandler
             }
             p { class: "muted", "A new pause replaces the current pause. Devices are identified by IP; select each address a device uses. Restarting the server ends the pause. Cached DNS answers on devices may take time to expire." }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn countdown_uses_elapsed_time_independent_of_clock_origin() {
+        for received_at_ms in [0.0, 3_600_000.0, 1_700_000_000_000.0] {
+            let pause = ObservedPause {
+                status: BlockingPause {
+                    target: BlockingScope::All,
+                    remaining_ms: 60_000,
+                },
+                received_at_ms,
+            };
+            assert_eq!(pause.remaining_seconds(received_at_ms), 60);
+            assert_eq!(pause.remaining_seconds(received_at_ms + 1_001.0), 59);
+            assert_eq!(pause.remaining_seconds(received_at_ms + 59_999.0), 1);
+            assert_eq!(pause.remaining_seconds(received_at_ms + 60_000.0), 0);
+            assert_eq!(pause.remaining_seconds(received_at_ms + 3_600_000.0), 0);
+        }
+    }
+
+    #[test]
+    fn a_tick_before_the_latest_response_does_not_extend_the_countdown() {
+        let pause = ObservedPause {
+            status: BlockingPause {
+                target: BlockingScope::All,
+                remaining_ms: 60_000,
+            },
+            received_at_ms: 1_500.0,
+        };
+        assert_eq!(pause.remaining_seconds(1_000.0), 60);
     }
 }

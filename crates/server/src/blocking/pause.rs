@@ -1,7 +1,7 @@
 use std::{
     net::IpAddr,
     sync::RwLock,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use api::{BlockingPause, BlockingScope, PauseBlockingRequest};
@@ -10,14 +10,14 @@ use api::{BlockingPause, BlockingScope, PauseBlockingRequest};
 pub struct Pauses(RwLock<Option<ActivePause>>);
 
 struct ActivePause {
-    status: BlockingPause,
+    target: BlockingScope,
     deadline: Instant,
 }
 
 impl Pauses {
     pub fn set(&self, mut request: PauseBlockingRequest) -> Result<BlockingPause, &'static str> {
-        if !(1..=86_400).contains(&request.duration_seconds) {
-            return Err("Choose a duration between 1 second and 24 hours.");
+        if !(60..=86_400).contains(&request.duration_seconds) {
+            return Err("Choose a duration between 1 minute and 24 hours.");
         }
         if let BlockingScope::Clients(clients) = &mut request.target {
             if clients.is_empty() || clients.len() > 1024 {
@@ -32,14 +32,10 @@ impl Pauses {
         let duration = Duration::from_secs(request.duration_seconds);
         let status = BlockingPause {
             target: request.target,
-            until_ms: (SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                + duration)
-                .as_millis() as u64,
+            remaining_ms: duration.as_millis() as u64,
         };
         *self.0.write().expect("pause lock poisoned") = Some(ActivePause {
-            status: status.clone(),
+            target: status.target.clone(),
             deadline: Instant::now() + duration,
         });
         Ok(status)
@@ -59,7 +55,10 @@ impl Pauses {
             .expect("pause lock poisoned")
             .as_ref()
             .filter(|pause| now < pause.deadline)
-            .map(|pause| pause.status.clone())
+            .map(|pause| BlockingPause {
+                target: pause.target.clone(),
+                remaining_ms: (pause.deadline - now).as_millis() as u64,
+            })
     }
 
     pub fn includes(&self, client: IpAddr) -> bool {
@@ -70,7 +69,7 @@ impl Pauses {
         else {
             return false;
         };
-        match &pause.status.target {
+        match &pause.target {
             BlockingScope::All => true,
             BlockingScope::Clients(clients) => clients.contains(&client.to_canonical()),
         }
@@ -80,6 +79,51 @@ impl Pauses {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duration_must_be_between_one_minute_and_one_day() {
+        let pauses = Pauses::default();
+        for duration_seconds in [0, 1, 59, 86_401, u64::MAX] {
+            assert!(
+                pauses
+                    .set(PauseBlockingRequest {
+                        duration_seconds,
+                        target: BlockingScope::All,
+                    })
+                    .is_err(),
+                "accepted {duration_seconds} seconds"
+            );
+        }
+        for duration_seconds in [60, 86_400] {
+            assert!(
+                pauses
+                    .set(PauseBlockingRequest {
+                        duration_seconds,
+                        target: BlockingScope::All,
+                    })
+                    .is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn status_reports_remaining_time_from_the_server_deadline() {
+        let pauses = Pauses::default();
+        let status = pauses
+            .set(PauseBlockingRequest {
+                duration_seconds: 60,
+                target: BlockingScope::All,
+            })
+            .unwrap();
+        assert_eq!(status.remaining_ms, 60_000);
+        let deadline = pauses.0.read().unwrap().as_ref().unwrap().deadline;
+        let status = pauses
+            .status_at(deadline - Duration::from_millis(12_345))
+            .unwrap();
+        assert_eq!(status.remaining_ms, 12_345);
+        assert_eq!(status.target, BlockingScope::All);
+        assert!(pauses.status_at(deadline).is_none());
+    }
 
     #[test]
     fn selected_clients_are_canonicalized_and_other_clients_stay_blocked() {
