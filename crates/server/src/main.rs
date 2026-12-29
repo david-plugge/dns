@@ -8,6 +8,8 @@ mod http;
 mod local_network;
 mod metrics;
 mod outcome;
+#[cfg(test)]
+mod pause_tests;
 mod process;
 mod query_store;
 mod upstream;
